@@ -4,3 +4,5 @@ pymupdf
 python-multipart
 python-dotenv
 google-genai
+PyJWT[crypto]>=2.10.1
+vercel-blob>=0.5.0

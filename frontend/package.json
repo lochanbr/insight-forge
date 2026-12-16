@@ -9,8 +9,14 @@
     "lint": "eslint .",
     "preview": "vite preview"
   },
+  "overrides": {
+    "@vercel/cli-config": "^0.3.6"
+  },
   "dependencies": {
+    "@clerk/backend": "^3.39.1",
+    "@clerk/react": "^6.22.2",
     "@tailwindcss/vite": "^4.3.5",
+    "@vercel/blob": "^2.9.0",
     "@xyflow/react": "^13.0.3",
     "axios": "^1.21.1",
     "framer-motion": "^14.14.0",

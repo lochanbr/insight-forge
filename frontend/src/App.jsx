@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
+import { SignIn, useAuth } from '@clerk/react'
 import Workspace from './Workspace.jsx'
 import {
   ArrowDown,
@@ -43,6 +44,48 @@ function Brand({ footer = false }) {
       <span className="brand-mark"><BrainCircuit size={21} strokeWidth={1.8} /></span>
       <span>INSIGHT <b>FORGE</b></span>
     </a>
+  )
+}
+
+function WorkspaceAccess() {
+  const { isLoaded, isSignedIn } = useAuth()
+  if (!isLoaded) {
+    return <main className="workspace-auth"><span className="workspace-auth-loading">Loading your secure workspace...</span></main>
+  }
+  if (isSignedIn) return <Workspace />
+
+  return (
+    <main className="workspace-auth">
+      <section className="workspace-auth-panel">
+        <a className="workspace-auth-brand" href="/" aria-label="Insight Forge home">
+          <span className="brand-mark"><BrainCircuit size={21} strokeWidth={1.8} /></span>
+          <span>INSIGHT <b>FORGE</b></span>
+        </a>
+        <span className="section-kicker">SECURE RESEARCH WORKSPACE <i /></span>
+        <h1>Welcome back.</h1>
+        <p>Sign in to continue to your Insight Forge workspace.</p>
+        <SignIn
+          routing="hash"
+          forceRedirectUrl="/?workspace=1"
+          appearance={{
+            variables: {
+              colorBackground: '#10151d',
+              colorInputBackground: '#0b1017',
+              colorInputText: '#edf2f7',
+              colorPrimary: '#42dce8',
+              colorText: '#edf2f7',
+              colorTextSecondary: '#98a4b4',
+            },
+            elements: {
+              card: 'clerk-sign-in-card',
+              footerActionLink: 'clerk-sign-in-link',
+              headerTitle: 'clerk-sign-in-title',
+            },
+          }}
+        />
+        <a className="workspace-auth-back" href="/">Back to Insight Forge</a>
+      </section>
+    </main>
   )
 }
 
@@ -185,7 +228,7 @@ function KnowledgeMap() {
 function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   if (new URLSearchParams(window.location.search).get('workspace') === '1') {
-    return <Workspace />
+    return <WorkspaceAccess />
   }
   const closeMenu = () => setMenuOpen(false)
   const links = [
@@ -203,7 +246,7 @@ function App() {
             {links.map(([label, href]) => <a key={href} href={href} onClick={closeMenu}>{label}</a>)}
             <a className="mobile-nav-cta" href="#how-it-works" onClick={closeMenu}>Get Started <ArrowRight size={15} /></a>
           </div>
-          <div className="nav-actions"><a className="sign-in" href="#home">Sign In</a><motion.a className="button button-small" href="#how-it-works" whileHover={{ y: -2 }} whileTap={{ scale: 0.97 }}>Get Started <ArrowRight size={15} /></motion.a></div>
+          <div className="nav-actions"><a className="sign-in" href="/?workspace=1">Sign In</a><motion.a className="button button-small" href="#how-it-works" whileHover={{ y: -2 }} whileTap={{ scale: 0.97 }}>Get Started <ArrowRight size={15} /></motion.a></div>
           <button className="menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
         </nav>
       </header>

@@ -3,13 +3,15 @@ import logging
 import os
 import time
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, model_validator
 import pymupdf
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
+from vercel import blob
 
+from auth import require_authenticated_user
 from services.gemini_service import (
     MAX_SUMMARY_SOURCE_CHARACTERS,
     CompleteDocumentSummaryResponse,
@@ -62,6 +64,7 @@ async def api_root() -> dict[str, object]:
         "docs": "/docs",
         "endpoints": [
             "/api/documents/extract",
+            "/api/documents/extract-blob",
             "/api/documents/summarize",
             "/api/documents/summarize-complete",
             "/api/documents/visualize",
@@ -84,6 +87,15 @@ class ExtractionResponse(BaseModel):
     pages: list[PageText]
     document_hash: str
     source_filenames: list[str] = Field(default_factory=list)
+
+
+class BlobFileReference(BaseModel):
+    pathname: str = Field(min_length=1, max_length=950)
+    filename: str = Field(min_length=1, max_length=255)
+
+
+class BlobExtractionRequest(BaseModel):
+    files: list[BlobFileReference]
 
 
 _extraction_cache: SingleFlightCache[ExtractionResponse] = SingleFlightCache(
@@ -250,7 +262,45 @@ def extract_uploaded_pdfs(
     )
 
 
-@app.post("/api/documents/extract", response_model=ExtractionResponse)
+async def get_cached_extraction(uploaded_pdfs: list[tuple[bytes, str]]) -> ExtractionResponse:
+    document_hash = combined_document_hash([content for content, _ in uploaded_pdfs])
+    cached = await run_in_threadpool(
+        _extraction_cache.get_or_compute,
+        document_hash,
+        lambda: extract_uploaded_pdfs(uploaded_pdfs, document_hash),
+        weight=lambda result: (
+            len(result.extracted_text.encode("utf-8"))
+            + sum(len(page.text.encode("utf-8")) for page in result.pages)
+        ),
+    )
+    filenames = [safe_filename(filename) for _, filename in uploaded_pdfs]
+    return cached.model_copy(update={
+        "filename": filenames[0] if len(filenames) == 1 else (
+            f"Combined research document ({len(filenames)} PDFs)"
+        ),
+        "source_filenames": filenames,
+    })
+
+
+async def delete_temporary_blobs(pathnames: list[str], *, suppress_errors: bool = False) -> None:
+    if not pathnames:
+        return
+    try:
+        await blob.delete_blob(pathnames)
+    except Exception as error:
+        logger.exception("Could not remove temporary uploaded PDF blobs: count=%d", len(pathnames))
+        if not suppress_errors:
+            raise HTTPException(
+                status_code=502,
+                detail="The uploaded PDF could not be removed from temporary storage.",
+            ) from error
+
+
+@app.post(
+    "/api/documents/extract",
+    response_model=ExtractionResponse,
+    dependencies=[Depends(require_authenticated_user)],
+)
 async def extract_document(
     file: UploadFile | None = File(default=None),
     files: list[UploadFile] | None = File(default=None),
@@ -284,31 +334,71 @@ async def extract_document(
                 raise HTTPException(status_code=415, detail="An uploaded file is not a valid PDF.")
             uploaded_pdfs.append((content, upload.filename or "uploaded.pdf"))
 
-        document_hash = combined_document_hash([content for content, _ in uploaded_pdfs])
-        cached = await run_in_threadpool(
-            _extraction_cache.get_or_compute,
-            document_hash,
-            lambda: extract_uploaded_pdfs(uploaded_pdfs, document_hash),
-            weight=lambda result: (
-                len(result.extracted_text.encode("utf-8"))
-                + sum(len(page.text.encode("utf-8")) for page in result.pages)
-            ),
-        )
-        filenames = [safe_filename(upload.filename) for upload in uploads]
-        return cached.model_copy(update={
-            "filename": filenames[0] if len(filenames) == 1 else (
-                f"Combined research document ({len(filenames)} PDFs)"
-            ),
-            "source_filenames": filenames,
-        })
+        return await get_cached_extraction(uploaded_pdfs)
     finally:
         for upload in uploads:
             await upload.close()
 
 
+@app.post("/api/documents/extract-blob", response_model=ExtractionResponse)
+async def extract_blob_document(
+    request: BlobExtractionRequest,
+    user_id: str = Depends(require_authenticated_user),
+) -> ExtractionResponse:
+    expected_prefix = f"uploads/{user_id}/"
+    pathnames = [file.pathname for file in request.files]
+    if any(
+        not pathname.startswith(expected_prefix)
+        or any(segment in ("", ".", "..") for segment in pathname.split("/"))
+        for pathname in pathnames
+    ):
+        raise HTTPException(status_code=403, detail="The uploaded file does not belong to this account.")
+
+    try:
+        if not request.files:
+            raise HTTPException(status_code=422, detail="Upload at least one PDF.")
+        if len(request.files) > MAX_PDF_FILES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Upload no more than {MAX_PDF_FILES} PDFs at a time.",
+            )
+
+        uploaded_pdfs: list[tuple[bytes, str]] = []
+        for file in request.files:
+            filename = safe_filename(file.filename)
+            if not filename.lower().endswith(".pdf"):
+                raise HTTPException(status_code=415, detail="An uploaded file is not a PDF.")
+            try:
+                download = await blob.get_blob(file.pathname, access="private")
+            except blob.BlobNotFoundError as error:
+                raise HTTPException(status_code=404, detail="An uploaded PDF could not be found.") from error
+            except Exception as error:
+                logger.exception("Could not retrieve temporary PDF from private Blob storage.")
+                raise HTTPException(
+                    status_code=502,
+                    detail="Private PDF storage is unavailable. Please retry the upload.",
+                ) from error
+            content = download.body
+            if not content:
+                raise HTTPException(status_code=400, detail="An uploaded PDF is empty.")
+            if len(content) > MAX_PDF_SIZE:
+                raise HTTPException(status_code=413, detail="Each PDF must be 20 MB or smaller.")
+            if b"%PDF-" not in content[:PDF_HEADER_WINDOW]:
+                raise HTTPException(status_code=415, detail="An uploaded file is not a valid PDF.")
+            uploaded_pdfs.append((content, filename))
+
+        extraction = await get_cached_extraction(uploaded_pdfs)
+    except Exception:
+        await delete_temporary_blobs(pathnames, suppress_errors=True)
+        raise
+    await delete_temporary_blobs(pathnames)
+    return extraction
+
+
 @app.post(
     "/api/documents/summarize",
     response_model=DocumentSummaryResponse,
+    dependencies=[Depends(require_authenticated_user)],
 )
 async def summarize_document(
     request: DocumentSummaryRequest,
@@ -409,6 +499,7 @@ async def summarize_document(
 @app.post(
     "/api/documents/summarize-complete",
     response_model=CompleteDocumentSummaryResponse,
+    dependencies=[Depends(require_authenticated_user)],
 )
 async def summarize_complete_document(
     request: CompleteSummaryRequest,
@@ -494,6 +585,7 @@ async def summarize_complete_document(
 @app.post(
     "/api/documents/visualize",
     response_model=VisualAnalysisResponse,
+    dependencies=[Depends(require_authenticated_user)],
 )
 async def visualize_document(
     request: VisualAnalysisRequest,
@@ -592,7 +684,11 @@ async def visualize_document(
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-@app.post("/api/documents/learn", response_model=LearningResponse)
+@app.post(
+    "/api/documents/learn",
+    response_model=LearningResponse,
+    dependencies=[Depends(require_authenticated_user)],
+)
 async def generate_learning_material(request: LearningRequest) -> LearningResponse:
     started_at = time.perf_counter()
     logger.info(
@@ -678,10 +774,11 @@ async def generate_learning_material(request: LearningRequest) -> LearningRespon
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-@app.post("/api/documents/summary-report")
-async def create_summary_report(
-    request: CompleteSummaryReportRequest,
-) -> Response:
+@app.post(
+    "/api/documents/summary-report",
+    dependencies=[Depends(require_authenticated_user)],
+)
+async def create_summary_report(request: CompleteSummaryReportRequest) -> Response:
     try:
         pdf_content = await run_in_threadpool(
             build_research_report_pdf,
