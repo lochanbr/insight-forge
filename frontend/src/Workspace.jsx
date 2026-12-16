@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { UserButton, useAuth, useUser } from '@clerk/react'
-import { upload as uploadBlob } from '@vercel/blob/client'
 import axios from 'axios'
 import {
   Activity, AlignLeft, ArrowDownToLine, ArrowLeft, ArrowRight, Atom, BarChart3,
@@ -20,9 +18,8 @@ const maxPdfSize = 20 * 1024 * 1024
 const maxPdfFiles = 3
 const maxPdfPages = 1000
 const summaryRequestTimeoutMs = 250_000
-const apiBaseUrl = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '')
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '')
 const documentExtractUrl = `${apiBaseUrl}/api/documents/extract`
-const documentBlobExtractUrl = `${apiBaseUrl}/api/documents/extract-blob`
 const documentSummarizeUrl = `${apiBaseUrl}/api/documents/summarize`
 const completeSummaryUrl = `${apiBaseUrl}/api/documents/summarize-complete`
 const documentVisualizeUrl = `${apiBaseUrl}/api/documents/visualize`
@@ -69,7 +66,6 @@ function getVisualizationError(error) {
   if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
     return 'Visualization generation took too long and was stopped. Try again or use a shorter document.'
   }
-  if (error.response?.status === 401) return 'Your sign-in session has expired. Sign in again to continue.'
   if (!error.response) {
     return 'The visualization service is unavailable. Make sure the backend is running and try again.'
   }
@@ -90,7 +86,6 @@ function getLearningError(error) {
   if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
     return 'Learning material generation took too long and was stopped. Try again or use a shorter document.'
   }
-  if (error.response?.status === 401) return 'Your sign-in session has expired. Sign in again to continue.'
   if (!error.response) {
     return 'The learning service is unavailable. Make sure the backend is running and try again.'
   }
@@ -192,9 +187,6 @@ function getExtractionError(error) {
 
   const { status, data } = error.response
   const detail = typeof data?.detail === 'string' ? data.detail.toLowerCase() : ''
-  if (status === 401) return 'Your sign-in session has expired. Sign in again to continue.'
-  if (status === 503 && typeof data?.detail === 'string' && data.detail.trim()) return data.detail
-  if (status === 502 && typeof data?.detail === 'string' && data.detail.trim()) return data.detail
   if (status === 413 && detail.includes('page')) return `Each PDF must have ${maxPdfPages.toLocaleString()} pages or fewer.`
   if (status === 413 && detail.includes('pdfs at a time')) return `Choose no more than ${maxPdfFiles} PDFs at a time.`
   if (status === 413) return 'This PDF is larger than 20 MB. Choose a smaller file.'
@@ -220,7 +212,6 @@ function getSummaryError(error) {
   if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
     return 'Summary generation took too long and was stopped. Try again or use a shorter document.'
   }
-  if (error.response?.status === 401) return 'Your sign-in session has expired. Sign in again to continue.'
   if (!error.response) {
     return 'The summary service is unavailable. Make sure the backend is running and try again.'
   }
@@ -810,18 +801,6 @@ function SummaryReadingView({
 }
 
 function Workspace() {
-  const { getToken, userId } = useAuth()
-  const { user } = useUser()
-  const apiClient = useMemo(() => {
-    const client = axios.create()
-    client.interceptors.request.use(async (config) => {
-      const token = await getToken()
-      if (!token) throw new Error('Your sign-in session has expired. Sign in again to continue.')
-      config.headers.Authorization = `Bearer ${token}`
-      return config
-    })
-    return client
-  }, [getToken])
   const [activePage, setActivePage] = useState('welcome')
   const [selectedTool, setSelectedTool] = useState('Brief Summary')
   const [depth, setDepth] = useState('INTERMEDIATE')
@@ -1027,7 +1006,7 @@ function Workspace() {
     const documentErrors = getCacheForDocument(summaryRequestErrors.current, documentData)
     setSummaryError('')
     setSummaryLoadingModes((requests) => [...requests, { documentData, summaryMode }])
-    const request = apiClient.post(documentSummarizeUrl, {
+    const request = axios.post(documentSummarizeUrl, {
       filename: documentData.filename,
       extracted_text: getDocumentTextForMode(documentData, summaryMode),
       summary_mode: summaryMode,
@@ -1094,7 +1073,7 @@ function Workspace() {
 
     setVisualErrors((errors) => ({ ...errors, [toolName]: '' }))
     setVisualLoadingTools((tools) => tools.includes(toolName) ? tools : [...tools, toolName])
-    const request = apiClient.post(documentVisualizeUrl, {
+    const request = axios.post(documentVisualizeUrl, {
       filename: documentData.filename,
       extracted_text: documentData.extracted_text,
       tool: toolName,
@@ -1154,7 +1133,7 @@ function Workspace() {
     setLearningLoadingTools((requests) => requests.some(
       (pending) => pending.documentData === documentData && pending.tool === toolName,
     ) ? requests : [...requests, { documentData, tool: toolName }])
-    const request = apiClient.post(documentLearnUrl, {
+    const request = axios.post(documentLearnUrl, {
       filename: documentData.filename,
       extracted_text: getDocumentTextForLearning(documentData),
       tool: toolName,
@@ -1264,7 +1243,7 @@ function Workspace() {
       if (missingModes.length === 0) return
       for (const { id } of missingModes) updateStatus(id, 'generating')
 
-      const request = apiClient.post(completeSummaryUrl, {
+      const request = axios.post(completeSummaryUrl, {
         filename: documentData.filename,
         extracted_text: documentData.extracted_text,
         document_hash: documentData.document_hash,
@@ -1322,7 +1301,7 @@ function Workspace() {
     setExportMessage('')
     try {
       const summaries = completeSummaryModes.map(({ id }) => cache.get(id))
-      const { data } = await apiClient.post(summaryReportUrl, {
+      const { data } = await axios.post(summaryReportUrl, {
         filename: documentData.filename,
         summaries,
       }, { responseType: 'blob', timeout: 45_000 })
@@ -1390,7 +1369,6 @@ function Workspace() {
       setIsExtracting(true)
       setUploadError('')
 
-        const uploadedBlobPathnames = []
       try {
         const files = [...attachments]
         const fileHash = await hashPdfs(files)
@@ -1406,31 +1384,9 @@ function Workspace() {
             fileSize: totalFileSize,
           }
         } else {
-          let data
-          if (import.meta.env.PROD) {
-            const sessionToken = await getToken()
-            if (!sessionToken || !userId) {
-              throw new Error('Your sign-in session has expired. Sign in again to upload this PDF.')
-            }
-            const blobFiles = []
-            for (const file of files) {
-              const blob = await uploadBlob(`uploads/${userId}/${file.name}`, file, {
-                access: 'private',
-                contentType: 'application/pdf',
-                handleUploadUrl: '/api/blob/upload',
-                clientPayload: JSON.stringify({ sessionToken }),
-              })
-              uploadedBlobPathnames.push(blob.pathname)
-              blobFiles.push({ pathname: blob.pathname, filename: file.name })
-            }
-            const response = await apiClient.post(documentBlobExtractUrl, { files: blobFiles })
-            data = response.data
-          } else {
-            const formData = new FormData()
-            files.forEach((file) => formData.append('files', file))
-            const response = await apiClient.post(documentExtractUrl, formData)
-            data = response.data
-          }
+          const formData = new FormData()
+          files.forEach((file) => formData.append('files', file))
+          const { data } = await axios.post(documentExtractUrl, formData)
           if (fileHash && data.document_hash !== fileHash) {
             throw new Error('The extracted document did not match the uploaded PDF. Please retry.')
           }
@@ -1446,21 +1402,9 @@ function Workspace() {
         setExtractedDocument(documentData)
         restoreDocumentResults(documentData)
       } catch (error) {
-        const errorMessage = error instanceof Error && !axios.isAxiosError(error)
+        setUploadError(error instanceof Error && !axios.isAxiosError(error)
           ? error.message
-          : getExtractionError(error)
-        if (uploadedBlobPathnames.length > 0) {
-          try {
-            await apiClient.post(`${window.location.origin}/api/blob/upload`, {
-              action: 'delete',
-              pathnames: uploadedBlobPathnames,
-            })
-          } catch {
-            setUploadError(`${errorMessage} Temporary uploaded files could not be removed from storage.`)
-            return
-          }
-        }
-        setUploadError(errorMessage)
+          : getExtractionError(error))
         return
       } finally {
         extractionInProgress.current = false
@@ -1778,13 +1722,13 @@ function Workspace() {
         </nav>
         <div className="sidebar-bottom">
           <button type="button" className={`sidebar-link${activePage === 'settings' ? ' sidebar-link-active' : ''}`} title={leftCollapsed ? 'Settings' : undefined} onClick={() => { setActivePage('settings'); setMobileNavOpen(false) }}><Settings size={17} /><span>Settings</span></button>
-          <div className="profile-card"><span className="profile-avatar">IF</span><span className="profile-copy"><b>{user?.fullName || user?.primaryEmailAddress?.emailAddress || 'Researcher'}</b><small>Personal workspace</small></span><MoreHorizontal size={16} /></div>
+          <div className="profile-card"><span className="profile-avatar">IF</span><span className="profile-copy"><b>Researcher</b><small>Personal workspace</small></span><MoreHorizontal size={16} /></div>
         </div>
       </aside>
       <section className="workspace-center">
         <header className="workspace-topbar">
           <div className="topbar-leading"><button type="button" className="icon-button mobile-sidebar-toggle" aria-label="Open workspace navigation" onClick={() => setMobileNavOpen(true)}><Menu size={18} /></button><span>{activeTitle}</span></div>
-          <div className="topbar-actions"><span className="demo-indicator"><i /> SIGNED IN</span><UserButton appearance={{ elements: { avatarBox: 'topbar-user-avatar' } }} /><button type="button" className="icon-button topbar-theme" title="Toggle theme" onClick={() => setTheme((value) => value === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button><button type="button" className="icon-button mobile-tools-toggle" aria-label="Open AI workspace tools" onClick={() => setMobileToolsOpen(true)}><Sparkles size={16} /></button><button type="button" className="icon-button desktop-tools-toggle" title={rightCollapsed ? 'Expand AI tools' : 'Collapse AI tools'} onClick={() => setRightCollapsed((value) => !value)}><PanelIcon collapsed={rightCollapsed} /></button></div>
+          <div className="topbar-actions"><span className="demo-indicator"><i /> FRONTEND DEMO</span><button type="button" className="icon-button topbar-theme" title="Toggle theme" onClick={() => setTheme((value) => value === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button><button type="button" className="icon-button mobile-tools-toggle" aria-label="Open AI workspace tools" onClick={() => setMobileToolsOpen(true)}><Sparkles size={16} /></button><button type="button" className="icon-button desktop-tools-toggle" title={rightCollapsed ? 'Expand AI tools' : 'Collapse AI tools'} onClick={() => setRightCollapsed((value) => !value)}><PanelIcon collapsed={rightCollapsed} /></button></div>
         </header>
         <main className={`workspace-main workspace-page-${activePage}`}>{renderPage()}</main>
       </section>

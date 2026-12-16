@@ -251,17 +251,3 @@ button { font: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
-.workspace-auth { min-height: 100vh; display: grid; place-items: center; padding: 32px 18px; color: #e8edf4; background: radial-gradient(ellipse at 50% 12%, rgba(52, 200, 214, .09), transparent 40%), #090d13; }
-.workspace-auth-panel { width: min(100%, 450px); padding: 30px; border: 1px solid rgba(165, 184, 207, .14); border-radius: 14px; background: rgba(16, 22, 32, .94); box-shadow: 0 24px 80px rgba(0, 0, 0, .35); }
-.workspace-auth-brand { display: inline-flex; align-items: center; gap: 9px; margin-bottom: 32px; color: #e8edf4; font-size: 12px; letter-spacing: .12em; text-decoration: none; }
-.workspace-auth-brand .brand-mark { width: 31px; height: 31px; }
-.workspace-auth-panel > .section-kicker { display: flex; align-items: center; gap: 8px; color: #6fd8e2; font: 9px 'DM Mono', monospace; letter-spacing: .1em; }
-.workspace-auth-panel h1 { margin: 12px 0 7px; color: #edf2f7; font-size: 29px; }
-.workspace-auth-panel > p { margin: 0 0 17px; color: #9aa7b8; font-size: 12px; }
-.clerk-sign-in-card { width: 100%; margin: 0 auto; border: 0; box-shadow: none; }
-.clerk-sign-in-title { color: #edf2f7; }
-.clerk-sign-in-link { color: #63dce7; }
-.workspace-auth-back { display: inline-block; margin-top: 20px; color: #9aa7b8; font-size: 11px; text-decoration: none; }
-.workspace-auth-back:hover { color: #63dce7; }
-.workspace-auth-loading { color: #9aa7b8; font: 12px 'DM Mono', monospace; }
-@media (max-width: 520px) { .workspace-auth-panel { padding: 23px 17px; } }
